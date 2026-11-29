@@ -3,8 +3,11 @@
 
   // ── State ──
   let manifest = { images: [], audio: [], videos: [] };
-  let currentAudio = null;
+  const audioPlayer = new Audio();
+  let audioQueue = [];
+  let audioQueueIndex = 0;
   let lastAudioPath = null;
+  let audioRetries = 0;
   const MAX_MEDIA_RETRIES = 5;
 
   // ── DOM ──
@@ -27,6 +30,19 @@
 
   function encodePath(p) {
     return p.split('/').map(segment => encodeURIComponent(segment)).join('/');
+  }
+
+  function shuffleArray(arr, avoidFirst = null) {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    if (avoidFirst && copy.length > 1 && copy[0] === avoidFirst) {
+      const swapIdx = 1 + Math.floor(Math.random() * (copy.length - 1));
+      [copy[0], copy[swapIdx]] = [copy[swapIdx], copy[0]];
+    }
+    return copy;
   }
 
   // ── Media Logic ──
@@ -156,37 +172,69 @@
 
   // ── Audio Logic ──
 
-  function playRandomAudio() {
+  function playCurrentQueueTrack() {
+    if (audioQueue.length === 0) return;
+
+    const chosen = audioQueue[audioQueueIndex];
+    lastAudioPath = chosen;
+
+    audioPlayer.pause();
+    if (audioPlayer.readyState > 0) {
+      audioPlayer.currentTime = 0;
+    }
+    audioPlayer.src = encodePath(chosen);
+    audioPlayer.play().catch(e => console.warn('Audio play failed:', e));
+  }
+
+  function startNewShuffledQueue() {
     const audioFiles = manifest.audio || [];
     if (audioFiles.length === 0) return;
 
-    if (currentAudio) {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
+    audioQueue = shuffleArray(audioFiles, lastAudioPath);
+    audioQueueIndex = 0;
+    audioRetries = 0;
+    playCurrentQueueTrack();
+  }
+
+  function playNextInQueue(resetRetries = true) {
+    const audioFiles = manifest.audio || [];
+    if (audioFiles.length === 0) return;
+
+    if (resetRetries) {
+      audioRetries = 0;
     }
 
-    const chosen = pickRandom(audioFiles, lastAudioPath);
-    lastAudioPath = chosen;
-
-    currentAudio = new Audio(encodePath(chosen));
-    currentAudio.onerror = () => {
-      console.warn('Failed to load audio:', chosen);
-      const fallback = pickRandom(audioFiles, chosen);
-      if (fallback && fallback !== chosen) {
-        lastAudioPath = fallback;
-        currentAudio = new Audio(encodePath(fallback));
-        currentAudio.play().catch(e => console.warn('Audio play failed:', e));
-      }
-    };
-
-    currentAudio.play().catch(e => console.warn('Audio play failed:', e));
+    audioQueueIndex++;
+    if (audioQueueIndex >= audioQueue.length) {
+      audioQueue = shuffleArray(audioFiles, lastAudioPath);
+      audioQueueIndex = 0;
+    }
+    playCurrentQueueTrack();
   }
 
   // ── Event Listeners ──
 
-  // "I Understand" button → play random audio
+  // "I Understand" button → generate new shuffled queue and play sequentially
   btnEl.addEventListener('click', () => {
-    playRandomAudio();
+    startNewShuffledQueue();
+  });
+
+  // Auto-advance to the next track in the shuffled queue when current track ends
+  audioPlayer.addEventListener('ended', () => {
+    playNextInQueue(true);
+  });
+
+  audioPlayer.addEventListener('playing', () => {
+    audioRetries = 0;
+  });
+
+  audioPlayer.addEventListener('error', () => {
+    if (!audioPlayer.getAttribute('src')) return;
+    console.warn('Failed to load audio:', lastAudioPath);
+    audioRetries++;
+    if (audioRetries <= MAX_MEDIA_RETRIES && audioQueue.length > 1) {
+      playNextInQueue(false);
+    }
   });
 
   // Play overlay click → start video

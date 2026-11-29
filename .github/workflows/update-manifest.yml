@@ -3,13 +3,15 @@ name: Update Manifest
 on:
   push:
     paths:
-      - 'assets/images/**'
-      - 'assets/audio/**'
-      - 'assets/videos/**'
+      - 'assets/**'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: update-manifest-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   update-manifest:
@@ -20,21 +22,23 @@ jobs:
 
       - name: Generate manifest.json
         run: |
-          python3 -c "
+          python3 - << 'EOF'
           import os, json
 
           img_exts = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
-          aud_exts = {'.mp3', '.wav', '.ogg', '.opus'}
+          aud_exts = {'.mp3', '.wav', '.ogg', '.opus', '.flac'}
           vid_exts = {'.mp4', '.webm', '.mov'}
 
           def scan(folder, exts):
               if not os.path.isdir(folder):
                   return []
-              return sorted([
-                  folder + '/' + f
-                  for f in os.listdir(folder)
-                  if os.path.splitext(f)[1].lower() in exts
-              ])
+              paths = []
+              for root, _, files in os.walk(folder):
+                  for f in files:
+                      if os.path.splitext(f)[1].lower() in exts:
+                          rel = os.path.join(root, f).replace('\\', '/')
+                          paths.append(rel)
+              return sorted(paths)
 
           manifest = {
               'images': scan('assets/images', img_exts),
@@ -44,9 +48,10 @@ jobs:
 
           with open('manifest.json', 'w', encoding='utf-8') as fh:
               json.dump(manifest, fh, indent=2, ensure_ascii=False)
+              fh.write('\n')
 
-          print(f'Manifest: {len(manifest[\"images\"])} images, {len(manifest[\"audio\"])} audio, {len(manifest[\"videos\"])} videos')
-          "
+          print(f"Manifest: {len(manifest['images'])} images, {len(manifest['audio'])} audio, {len(manifest['videos'])} videos")
+          EOF
 
           echo "Generated manifest.json:"
           cat manifest.json
